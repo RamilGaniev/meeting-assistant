@@ -33,10 +33,10 @@ fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3
 .check{font-weight:400}.check input{width:20px;height:20px;vertical-align:-4px;margin-right:6px;accent-color:var(--brand)}
 #model p{margin:0 0 6px}progress{width:100%;height:10px;accent-color:var(--brand)}
 .fine,#meta{color:var(--soft);font-size:15px;margin:0}
-#live{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line);margin:-32px 0 20px;padding:14px 0}
+#live{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line);margin:-32px 0 20px;padding:14px 0}
 #dot{width:12px;height:12px;border-radius:50%;background:var(--red)}.paused #dot{background:var(--soft)}
 #timer{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
-.meter{display:flex;align-items:center;gap:8px;font-size:14px}.meter i{width:72px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.meter b{display:block;height:100%;width:0;background:var(--brand)}
+.meter{display:flex;align-items:center;gap:8px;font-size:14px}.meter i{width:44px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.meter b{display:block;height:100%;width:0;background:var(--brand)}
 #lag{margin-right:auto;font-size:14px;color:var(--soft)}
 #name{font-size:30px;font-weight:600;border-color:transparent;padding:4px 8px;margin-left:-9px}#name:hover{border-color:var(--line)}
 #player{width:100%;margin-top:14px}

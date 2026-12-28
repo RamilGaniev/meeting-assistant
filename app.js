@@ -57,6 +57,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 let loaded = null, bytes = 0;
 const loadModel = () => loaded ??= (async () => {
   if (!navigator.gpu || !await navigator.gpu.requestAdapter()) throw Error('Этому браузеру не хватает WebGPU. Открой сайт в Chrome или Edge на компьютере.');
+  if (!(await navigator.gpu.requestAdapter()).features.has('shader-f16')) throw Error('Видеокарта этого компьютера не подходит для распознавания. Нужен MacBook с чипом Apple или более новый ноутбук.');
   $('model').hidden = false; $('modelText').textContent = 'Готовлю модель распознавания…';
   await Promise.all([engine.ask({ type: 'load' }), ears.ask({ type: 'load' }), voices.ask({ type: 'load' }).catch(() => {})]);
   localStorage.model = '1'; $('model').hidden = true;
@@ -246,7 +247,7 @@ async function rename(key) {
 async function togglePip() {
   if (pip) { pip.close(); return; }
   try { pip = await documentPictureInPicture.requestWindow({ width: 460, height: 260 }); } catch { notice('Браузер не открыл окно поверх остальных.'); return; }
-  const css = pip.document.createElement('style'); css.textContent = 'body{margin:0;padding:14px 16px;background:#131615;color:#fff;font:18px/1.4 system-ui;display:flex;flex-direction:column;justify-content:flex-end;min-height:100vh;box-sizing:border-box}p{margin:6px 0}b{color:#7cc4b7}p:not(:last-child){opacity:.65}';
+  const css = pip.document.createElement('style'); css.textContent = 'body{margin:0;padding:14px 16px;background:#131615;color:#fff;font:18px/1.4 system-ui;display:flex;flex-direction:column;justify-content:flex-end;height:100vh;overflow:hidden;box-sizing:border-box}p{margin:6px 0}b{color:#7cc4b7}p:not(:last-child){opacity:.65}';
   pip.document.head.append(css); pip.addEventListener('pagehide', () => { pip = null; }); drawPip();
 }
 function drawPip() {
