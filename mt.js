@@ -1,6 +1,6 @@
 // Точный перевод на устройстве: отдельная модель Hy-MT3 (Tencent, Apache 2.0). Видит предыдущие реплики и рабочие термины.
 import { AutoModelForCausalLM, AutoTokenizer, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
-import { isRude } from './text.js';
+import { hasLoop, isRude } from './text.js';
 const MODEL = 'konstbet/Hy-MT3-1.8B-ONNX';
 let model, tokenizer, chain = Promise.resolve();
 
@@ -15,14 +15,15 @@ async function load(local) {
   });
 }
 
-async function translate({ text, before, terms }) {
+async function translate({ text, before, terms, penalty = 1 }) {
   const about = [terms && 'Names and terms: ' + terms, before && 'Earlier in this work meeting: ' + before].filter(Boolean).join('\n');
   const content = about
     ? `[Background Information]\n${about}\n\nPlease translate the following text into Russian, taking the provided background information into consideration.\n\n[Source Text]\n${text}`
     : `Translate the following text into Russian. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
   const inputs = tokenizer.apply_chat_template([{ role: 'user', content }], { add_generation_prompt: true, return_dict: true });
-  const out = await model.generate({ ...inputs, max_new_tokens: 40 + text.length, do_sample: false, repetition_penalty: 1.05 });
+  const out = await model.generate({ ...inputs, max_new_tokens: 40 + text.length, do_sample: false, repetition_penalty: penalty });
   const ru = tokenizer.decode(out[0].tolist().slice(inputs.input_ids.dims.at(-1)), { skip_special_tokens: true }).trim();
+  if (penalty === 1 && hasLoop(ru)) return translate({ text, penalty: 1.1 });
   return about && isRude(text, ru) ? translate({ text }) : ru;
 }
 

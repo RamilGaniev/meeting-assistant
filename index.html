@@ -40,7 +40,8 @@
     </div>
     <label>Имена и рабочие термины <input id="terms" placeholder="Например: Anna Smith, Q3 forecast, SKU" maxlength="400"><small>Подсказка для распознавания. Помогает верно записать имена и сокращения.</small></label>
     <label class="check"><input type="checkbox" id="translate" checked> Сразу переводить на русский</label>
-    <div class="actions"><button id="go" class="main big">Начать запись</button><button id="warm" class="quiet" hidden>Подготовить заранее</button><button id="demo" class="quiet">Посмотреть пример</button></div>
+    <div class="actions"><button id="go" class="main big">Начать запись</button><button id="demo" class="quiet">Посмотреть пример</button></div>
+    <p id="warmBox" class="fine" hidden><button id="warm">Подготовить заранее</button> Скачает модели до первой встречи: 1,7 ГБ, один раз. Страницу не закрывай.</p>
     <input type="file" id="file" accept="audio/*,video/*" hidden>
     <div id="model" hidden><p id="modelText"></p><progress id="modelBar" max="1" value="0"></progress></div>
     <p id="trText" class="fine" hidden></p>
