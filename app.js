@@ -89,11 +89,12 @@ function onEngine(d) {
 // ——— Точный перевод после встречи. Модель большая, поэтому на это время распознавание выгружаем из памяти.
 let improving = null;
 const mt = connect('mt.js', d => { if (d.type === 'progress' && improving === current) work(d.loaded < PRECISE_BYTES * .99 ? `Загружаю точный перевод: ${Math.round(d.loaded / 1e6)} из ${Math.round(PRECISE_BYTES / 1e6)} МБ. ${localStorage.precise ? '' : 'Скачать нужно один раз.'}` : 'Запускаю точный перевод…'); });
-function stopPrecise() { if (improving) { improving = null; mt.stop(); $('precise').textContent = 'Точный перевод'; } }
-async function precise(m) {
+function stopPrecise() { if (improving) { improving = null; mt.stop(); work(''); if (current) draw(); } }
+async function precise(m, auto) {
   if (session) return notice('Сначала дождись конца текущей встречи.');
-  if (improving) { const same = improving === m; stopPrecise(); work(''); if (same) return; }
-  improving = m; notice(''); $('precise').textContent = 'Остановить перевод'; if (current === m) work('Готовлю точный перевод…');
+  if (editing && current === m) return notice('Сначала сохрани правку, затем запусти точный перевод.');
+  if (improving) { const same = improving === m; stopPrecise(); if (same) return; }
+  improving = m; if (!auto) notice(''); if (current === m) { draw(); work('Готовлю точный перевод…'); }
   for (let i = pending.length; i--;) if (pending[i][0] === m) pending.splice(i, 1);
   engine.stop(); loaded = null;
   try {
@@ -101,6 +102,7 @@ async function precise(m) {
     m.segments = joinPieces(m.segments); m.translate = true;
     const todo = m.segments.filter(s => s.lang !== 'ru' && !s.fixed);
     for (const [i, s] of todo.entries()) {
+      if (!m.segments.includes(s)) continue;
       if (current === m) work(`Перевожу точно: ${i + 1} из ${todo.length}`);
       const at = m.segments.indexOf(s), before = m.segments.slice(Math.max(0, at - 4), at).map(x => x.text).join(' ').slice(-500), source = s.text;
       const text = await mt.ask({ type: 'translate', text: source, before, terms: m.terms || '' });
@@ -109,7 +111,7 @@ async function precise(m) {
       touch(m); if (current === m) render();
     }
   } catch (e) { if (improving === m) notice('Точный перевод не получился: ' + e.message); }
-  finally { if (improving === m) { stopPrecise(); if (current === m) work(''); } }
+  finally { if (improving === m) stopPrecise(); }
 }
 
 function applySpeakers() {
@@ -141,7 +143,7 @@ async function runTranslation() {
 // ——— Экран
 function show(m) {
   current = m; notice(''); $('setup').hidden = !!m; $('meeting').hidden = !m; $('more').open = false;
-  $('draft').hidden = true; $('transcript').replaceChildren(); nodes = [];
+  $('draft').hidden = true; $('transcript').replaceChildren(); nodes = []; editing = null;
   if (playerUrl) URL.revokeObjectURL(playerUrl); playerUrl = null; $('player').hidden = true; $('player').removeAttribute('src');
   if (m) {
     $('name').value = m.title; $('summary').value = m.summary || ''; $('notes').value = m.notes || '';
@@ -174,7 +176,7 @@ function draw() {
   $('people').replaceChildren(...keys.map(k => { const b = el('button', 'who', speakerName(m, k)); b.style.setProperty('--c', color(k)); b.title = 'Изменить имя'; b.onclick = () => rename(k); return b; }));
   $('transcript').className = 'v-' + view;
   $('views').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
-  $('precise').hidden = m.demo || session?.meeting === m || !m.segments.some(s => s.lang !== 'ru');
+  $('precise').textContent = improving === m ? 'Остановить перевод' : 'Точный перевод'; $('precise').hidden = m.demo || session?.meeting === m || !m.segments.some(s => s.lang !== 'ru');
   const near = innerHeight + scrollY > document.body.scrollHeight - 160, ps = toParagraphs(m.segments);
   ps.forEach((p, i) => {
     const sig = JSON.stringify([p.key, speakerName(m, p.key), p.items.map(s => [s.id, s.text, s.tr, s.failed])]);
@@ -305,7 +307,7 @@ async function complete(meeting) {
   session = null; touch(meeting); await flushSave();
   if (current === meeting) { const text = $('notice').textContent; show(meeting); notice(text); } else renderList();
   // Кто один раз скачал точный перевод, дальше получает его сам.
-  if (localStorage.precise && meeting.translate && meeting.segments.some(s => s.lang !== 'ru')) precise(meeting);
+  if (localStorage.precise && meeting.translate && meeting.segments.some(s => s.lang !== 'ru')) precise(meeting, true);
 }
 
 async function transcribeFile(blob, meeting, split) {
