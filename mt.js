@@ -1,0 +1,34 @@
+// Точный перевод на устройстве: отдельная модель Hy-MT3 (Tencent, Apache 2.0). Видит предыдущие реплики и рабочие термины.
+import { AutoModelForCausalLM, AutoTokenizer, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const MODEL = 'konstbet/Hy-MT3-1.8B-ONNX';
+let model, tokenizer, chain = Promise.resolve();
+
+async function load(local) {
+  if (model) return;
+  if (local) { env.allowLocalModels = true; env.localModelPath = local; env.allowRemoteModels = false; }
+  const files = new Map();
+  tokenizer = await AutoTokenizer.from_pretrained(MODEL);
+  model = await AutoModelForCausalLM.from_pretrained(MODEL, {
+    device: 'webgpu', dtype: 'q4f16',
+    progress_callback: i => { if (i.status === 'progress') { files.set(i.file, i.loaded); let loaded = 0; files.forEach(x => { loaded += x; }); postMessage({ type: 'progress', loaded }); } },
+  });
+}
+
+async function translate({ text, before, terms }) {
+  const about = [terms && 'Names and terms: ' + terms, before && 'Earlier in this work meeting: ' + before].filter(Boolean).join('\n');
+  const content = about
+    ? `[Background Information]\n${about}\n\nPlease translate the following text into Russian, taking the provided background information into consideration.\n\n[Source Text]\n${text}`
+    : `Translate the following text into Russian. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
+  const inputs = tokenizer.apply_chat_template([{ role: 'user', content }], { add_generation_prompt: true, return_dict: true });
+  const out = await model.generate({ ...inputs, max_new_tokens: 40 + text.length, do_sample: false, repetition_penalty: 1.05 });
+  return tokenizer.decode(out[0].tolist().slice(inputs.input_ids.dims.at(-1)), { skip_special_tokens: true }).trim();
+}
+
+onmessage = ({ data: d }) => {
+  chain = chain.then(async () => {
+    try {
+      if (d.type === 'load') await load(d.local);
+      postMessage({ type: 'done', id: d.id, value: d.type === 'translate' ? await translate(d) : undefined });
+    } catch (e) { postMessage({ type: 'done', id: d.id, error: String(e?.message || e) }); }
+  });
+};

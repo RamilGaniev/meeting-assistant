@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ассистент встреч</title>
+<meta name="description" content="Записывает звонок, превращает речь в текст и переводит на русский. Всё считается на твоём компьютере.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <header><img src="icon.svg" alt="" width="32" height="32"><strong>Ассистент встреч</strong></header>
+  <button id="new" class="main">Новая встреча</button>
+  <input id="search" type="search" placeholder="Найти по словам или имени" aria-label="Поиск встреч">
+  <nav id="list" aria-label="Встречи"></nav>
+</aside>
+<main>
+  <p id="notice" role="alert" hidden></p>
+
+  <section id="setup">
+    <h1>Новая встреча</h1>
+    <fieldset id="modes">
+      <legend>Что записываем</legend>
+      <label><input type="radio" name="mode" value="call" checked><span><b>Звонок</b>Teams, Zoom, Meet. Слышно всех, даже если ты в наушниках.</span></label>
+      <label><input type="radio" name="mode" value="room"><span><b>Разговор рядом</b>Только микрофон этого устройства.</span></label>
+      <label><input type="radio" name="mode" value="file"><span><b>Готовая запись</b>Аудио или видео файлом.</span></label>
+    </fieldset>
+    <ol id="how">
+      <li>Нажми «Начать запись». Браузер спросит, что показать.</li>
+      <li>Выбери <b>«Весь экран»</b>. Картинка не сохраняется, нужен только звук.</li>
+      <li>Включи внизу переключатель <b>звука системы</b> и нажми «Поделиться».</li>
+    </ol>
+    <div class="row">
+      <label>Язык встречи
+        <select id="language"><option value="en">Английский</option><option value="ru">Русский</option><option value="auto">Английский и русский вперемешку</option></select>
+      </label>
+      <label>Название <input id="title" placeholder="Можно не заполнять" maxlength="120"></label>
+    </div>
+    <label>Имена и рабочие термины <input id="terms" placeholder="Например: Anna Smith, Q3 forecast, SKU" maxlength="400"><small>Подсказка для распознавания. Помогает верно записать имена и сокращения.</small></label>
+    <label class="check"><input type="checkbox" id="translate" checked> Сразу переводить на русский</label>
+    <div class="actions"><button id="go" class="main big">Начать запись</button><button id="warm" class="quiet" hidden>Подготовить заранее</button><button id="demo" class="quiet">Посмотреть пример</button></div>
+    <input type="file" id="file" accept="audio/*,video/*" hidden>
+    <div id="model" hidden><p id="modelText"></p><progress id="modelBar" max="1" value="0"></progress></div>
+    <p id="trText" class="fine" hidden></p>
+    <p class="fine">Звук и текст не покидают этот компьютер. Записывай встречу только с согласия участников.</p>
+  </section>
+
+  <section id="meeting" hidden>
+    <div id="live" hidden>
+      <span id="dot"></span><time id="timer">00:00</time>
+      <span class="meter"><span id="themLabel">Звонок</span><i><b id="themLevel"></b></i></span>
+      <span class="meter" id="meMeter">Я<i><b id="meLevel"></b></i></span>
+      <span id="lag"></span>
+      <button id="pip" class="quiet">Поверх окон</button><button id="pause" class="quiet">Пауза</button><button id="stop" class="stop">Завершить</button>
+    </div>
+    <input id="name" aria-label="Название встречи" maxlength="120">
+    <p id="meta"></p>
+    <audio id="player" controls hidden></audio>
+    <div id="people"></div>
+    <div id="bar">
+      <div id="views" role="group" aria-label="Что показывать"><button data-view="both">Оба</button><button data-view="orig">Оригинал</button><button data-view="tr">Перевод</button></div>
+      <button id="precise">Точный перевод</button><button id="copy">Копировать</button><button id="save">Скачать текст</button>
+      <details id="more"><summary>Ещё</summary><div>
+        <button id="ask">Скопировать запрос для ChatGPT или Claude</button>
+        <button id="retranslate">Перевести заново</button>
+        <button id="again">Расшифровать заново</button>
+        <button id="saveAudio">Скачать звук</button>
+        <button id="delete" class="danger">Удалить встречу</button>
+      </div></details>
+    </div>
+    <p id="work" role="status" hidden></p>
+    <div id="transcript"></div>
+    <div id="draft" hidden></div>
+    <div id="extra">
+      <label>Итоги<textarea id="summary" rows="5" placeholder="Решения и задачи. Можно вставить ответ ChatGPT или Claude."></textarea></label>
+      <label>Заметки<textarea id="notes" rows="5" placeholder="Всё, что важно запомнить"></textarea></label>
+    </div>
+  </section>
+</main>
+<dialog id="dialog"><form method="dialog"><h2></h2><p></p><div class="actions"><button value="yes" class="main"></button><button value="no" class="quiet">Отмена</button></div></form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
