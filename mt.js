@@ -1,5 +1,6 @@
 // Точный перевод на устройстве: отдельная модель Hy-MT3 (Tencent, Apache 2.0). Видит предыдущие реплики и рабочие термины.
 import { AutoModelForCausalLM, AutoTokenizer, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+import { isRude } from './text.js';
 const MODEL = 'konstbet/Hy-MT3-1.8B-ONNX';
 let model, tokenizer, chain = Promise.resolve();
 
@@ -21,7 +22,8 @@ async function translate({ text, before, terms }) {
     : `Translate the following text into Russian. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
   const inputs = tokenizer.apply_chat_template([{ role: 'user', content }], { add_generation_prompt: true, return_dict: true });
   const out = await model.generate({ ...inputs, max_new_tokens: 40 + text.length, do_sample: false, repetition_penalty: 1.05 });
-  return tokenizer.decode(out[0].tolist().slice(inputs.input_ids.dims.at(-1)), { skip_special_tokens: true }).trim();
+  const ru = tokenizer.decode(out[0].tolist().slice(inputs.input_ids.dims.at(-1)), { skip_special_tokens: true }).trim();
+  return about && isRude(text, ru) ? translate({ text }) : ru;
 }
 
 onmessage = ({ data: d }) => {

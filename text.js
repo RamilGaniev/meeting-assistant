@@ -18,6 +18,12 @@ export function hasLoop(s) {
   return false;
 }
 
+// Переводчик изредка выдаёт брань, которой в речи не было. Такое слово закрываем пометкой.
+const RUDE = /(?<!\p{L})(?:педик(?!юр)|пид[оа]р|(?:на|по|о|до)?ху[йеёяи]|(?:с|о|рас|на)?пизд|(?:за|на|вы|у|по|от|до|про|объ|разъ|съ|въ)?[её]б(?:а|у|и|л|н|т)|бля(?:д|т|(?!\p{L}))|сук[аиуо](?!\p{L})|сучк|шлюх|шалав|говн|дерьм|жоп|какашк|нигг?ер|чурк|хач(?:и|ей)?(?!\p{L}))\p{L}*/giu;
+const RUDE_EN = /\b(?:\w*fuck\w*|\w*shit\w*|bitch\w*|ass(?:es|hole\w*)?|crap\w*|damn\w*|whore\w*|slut\w*|fag\w*|dick\w*|cunt\w*|poop\w*|pussy)\b/i;
+export const isRude = (source, ru) => !RUDE_EN.test(source) && new RegExp(RUDE, 'iu').test(ru);
+export const soften = (source, ru) => isRude(source, ru) ? ru.replace(RUDE, '[неясно]') : ru;
+
 export function similarity(a, b) {
   const x = words(a), y = words(b);
   if (!x.length || !y.length) return 0;

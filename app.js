@@ -1,5 +1,5 @@
 import { capture, canCaptureCall } from './capture.js';
-import { clock, isEcho, joinPieces, LANGS, speakerKey, speakerName, toParagraphs, toText } from './text.js';
+import { clock, isEcho, joinPieces, LANGS, soften, speakerKey, speakerName, toParagraphs, toText } from './text.js';
 import { speakerAt } from './diarize.js';
 import * as store from './store.js';
 import * as tr from './translate.js';
@@ -107,7 +107,7 @@ async function precise(m, auto) {
       const at = m.segments.indexOf(s), before = m.segments.slice(Math.max(0, at - 4), at).map(x => x.text).join(' ').slice(-500), source = s.text;
       const text = await mt.ask({ type: 'translate', text: source, before, terms: m.terms || '' });
       if (improving !== m || m.deleted) return;
-      if (text && s.text === source) { s.tr = text; s.by = 'mt'; s.failed = false; }
+      if (text && s.text === source) { s.tr = soften(source, text); s.by = 'mt'; s.failed = false; }
       touch(m); if (current === m) render();
     }
   } catch (e) { if (improving === m) notice('Точный перевод не получился: ' + e.message); }
@@ -134,7 +134,7 @@ async function runTranslation() {
   while (pending.length) {
     const [m, s] = pending.shift(), source = s.text; active = s;
     if (m.deleted || !m.segments.includes(s)) continue;
-    try { const r = await tr.translate(source); if (s.text === source) { s.tr = r.text; s.by = r.by; } }
+    try { const r = await tr.translate(source); if (s.text === source) { s.tr = soften(source, r.text); s.by = r.by; } }
     catch { s.failed = true; notice('Перевод не загрузился. Проверь интернет и нажми «Ещё», затем «Перевести заново».'); }
     touch(m); if (m === current) render();
   }
