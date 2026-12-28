@@ -56,5 +56,6 @@ fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3
 #draft{padding:12px 0;color:var(--soft);font-style:italic}
 #extra{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:32px}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:24px;max-width:460px}dialog::backdrop{background:#0008}dialog input{margin-bottom:16px}
+#warmBox{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 20px}#warmBox[hidden]{display:none}#warmBox p{margin:0;flex:1 1 320px}#model{margin:0 0 20px}
 @media(max-width:900px){body{display:block}aside:not(.p aside){height:auto;position:static}#list{max-height:190px}.p,.v-orig .p,.v-tr .p{grid-template-columns:1fr}.p .actions{grid-column:1}.p aside{display:flex;gap:10px}#extra,.row,fieldset{grid-template-columns:1fr}.p .edit{opacity:1}}
 @media(prefers-reduced-motion:no-preference){#dot{animation:b 1.6s infinite}.paused #dot{animation:none}@keyframes b{50%{opacity:.35}}}
