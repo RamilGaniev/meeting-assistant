@@ -1,5 +1,5 @@
 import { capture, canCaptureCall } from './capture.js';
-import { clock, isEcho, LANGS, soften, speakerKey, speakerName, toParagraphs, toText } from './text.js';
+import { clock, isEcho, joinPieces, LANGS, soften, speakerKey, speakerName, toParagraphs, toText } from './text.js';
 import { speakerAt } from './diarize.js';
 import * as store from './store.js';
 import * as tr from './translate.js';
@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const COLORS = ['light-dark(#1d4fb8,#8fb2ff)', 'light-dark(#a3420a,#ffb27d)', 'light-dark(#7a2f8f,#dba0ee)', 'light-dark(#8a6400,#e6c262)', 'light-dark(#a8235a,#ff9cc0)', 'light-dark(#2d6b1f,#9bd58b)', 'light-dark(#00687a,#7fd3e4)', 'light-dark(#5b5b5b,#c4c4c4)'];
 const color = key => key === 'me' ? 'var(--brand)' : COLORS[+key.slice(1) % COLORS.length];
-const MODEL_BYTES = 39.2e6;
+const MODEL_BYTES = 39.2e6, PRECISE_BYTES = 1084e6;
 
 let meetings = [], current = null, session = null, view = localStorage.view || 'both', turns = [], playerUrl = null, pip = null;
 
@@ -78,7 +78,7 @@ function onEngine(d) {
       if (seg.source === 'me' && session.call && isEcho(seg, m.segments.filter(x => x.source !== 'me'))) continue;
       if (seg.source !== 'me' && session.call) m.segments = m.segments.filter(x => x.source !== 'me' || !isEcho(x, [seg]));
       m.segments.push(seg);
-      if ($('translate').checked) queueTranslation(m, seg);
+      if ($('translate').checked) { queueTranslation(m, seg); if (session.live) refine(m, [seg]); }
     }
     m.segments.sort((a, b) => a.start - b.start);
     $('draft').hidden = true; touch(m); render();
@@ -108,11 +108,50 @@ async function runTranslation() {
   while (pending.length) {
     const [m, s] = pending.shift(), source = s.text; active = s;
     if (m.deleted || !m.segments.includes(s)) continue;
-    try { const r = await tr.translate(source); if (s.text === source) { s.tr = soften(source, r.text); s.by = r.by; } }
+    try { const r = await tr.translate(source); if (s.text === source && s.by !== 'mt') { s.tr = soften(source, r.text); s.by = r.by; } }
     catch { s.failed = true; notice('Перевод не загрузился. Проверь интернет и нажми «Ещё», затем «Перевести заново».'); }
     touch(m); if (m === current) render();
   }
 }
+
+// ——— Точный перевод. Черновик виден сразу, точный заменяет его через пару секунд. Работает на видеокарте.
+const phone = /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+const fine = []; let strong = false, broken = false, refining = null, mtReady = null;
+const mt = connect('mt.js', d => { if (d.type === 'progress' && !localStorage.precise) { $('warmBar').value = Math.min(1, d.loaded / PRECISE_BYTES); $('warmText').textContent = `Скачиваю: ${megabytes(d.loaded, PRECISE_BYTES)}. Это нужно один раз. Не закрывай страницу.`; } });
+const loadMt = () => mtReady ??= mt.ask({ type: 'load' }).then(() => { localStorage.precise = '1'; }).catch(e => { mtReady = null; mt.stop(); throw e; });
+const canRefine = () => strong && !broken && !!localStorage.precise && $('precise').checked;
+// Модель занимает больше гигабайта памяти, поэтому без дела её не держим.
+const restMt = () => { if (!session && !refining && localStorage.precise) { mt.stop(); mtReady = null; } };
+function refine(m, list) {
+  if (!canRefine()) return;
+  for (const s of list) if (s.lang !== 'ru' && !s.fixed && s.by !== 'mt') fine.push([m, s]);
+  refining ??= runRefine().finally(() => { refining = null; restMt(); });
+}
+async function runRefine() {
+  try {
+    if (!session && fine.length) work('Запускаю точный перевод…');
+    await loadMt();
+    while (fine.length && canRefine()) {
+      // Во время звонка важнее свежая фраза. Пропущенные догоняем потом.
+      const [m, s] = session?.live ? fine.pop() : fine.shift(), at = m.segments.indexOf(s), source = s.text;
+      if (m.deleted || at < 0 || s.fixed || s.by === 'mt') continue;
+      if (!session && current === m) work(`Уточняю перевод, осталось фраз: ${fine.length + 1}`);
+      const text = await mt.ask({ type: 'translate', text: source, before: m.segments.slice(Math.max(0, at - 4), at).map(x => x.text).join(' ').slice(-500), terms: m.terms || '' });
+      if (text && s.text === source && !s.fixed) { s.tr = soften(source, text); s.by = 'mt'; s.failed = false; }
+      touch(m); if (m === current) render();
+    }
+  } catch {
+    broken = true; fine.length = 0; mt.stop(); mtReady = null; if (current) resumeTranslation(current);
+    notice('Точный перевод не запустился, остаётся черновой. Чтобы попробовать ещё раз, обнови страницу.');
+  } finally { fine.length = 0; if (!session) work(''); }
+}
+function showWarm() { const have = !!localStorage.precise; $('warmBox').hidden = !strong || have; $('preciseRow').hidden = !strong || !have; }
+$('warm').onclick = async () => {
+  $('warm').disabled = true; $('warmBar').hidden = false; $('warmText').textContent = 'Скачиваю…';
+  try { await loadMt(); if (session) refine(session.meeting, session.meeting.segments); restMt(); }
+  catch (e) { $('warmText').textContent = 'Не получилось скачать. Проверь интернет и нажми ещё раз. Черновой перевод работает и без этого.'; }
+  $('warm').disabled = false; $('warmBar').hidden = true; showWarm();
+};
 
 // ——— Экран
 function show(m) {
@@ -258,6 +297,7 @@ async function record() {
     lock();
     await loadModel(); await engine.ask({ type: 'start', language: $('language').value, terms: $('terms').value }); ears.send({ type: 'start' }); voices.send({ type: 'start' }); $('lag').textContent = '';
     ready = true; for (const [s, a] of early.splice(0)) hear(s, a);
+    if (meeting.translate && $('language').value !== 'ru') refine(meeting, []);
   } catch (e) {
     if (session?.live) notice('Звук пишется, но текста не будет: ' + e.message + ' После встречи его можно расшифровать.'); else notice(PROBLEMS[e.code] || e.message);
   } finally { $('go').disabled = false; }
@@ -275,10 +315,13 @@ async function finish(message) {
   await complete(meeting); if (message) notice(message);
 }
 async function complete(meeting) {
+  const live = !!session.rec;
   try { if (loaded) { await loaded; await ears.ask({ type: 'stop' }); await engine.ask({ type: 'below', limit: 0 }); await voices.ask({ type: 'stop' }).catch(() => {}); } }
   catch (e) { notice('Не всё удалось расшифровать: ' + e.message); }
   session = null; touch(meeting); await flushSave();
   if (current === meeting) { const text = $('notice').textContent; show(meeting); notice(text); } else renderList();
+  if (meeting.translate && canRefine()) { meeting.segments = joinPieces(meeting.segments, live ? 0 : 600); touch(meeting); if (current === meeting) render(true); refine(meeting, meeting.segments); }
+  restMt();
 }
 
 async function transcribeFile(blob, meeting, split) {
@@ -327,7 +370,12 @@ $('ask').onclick = async () => {
   if (!await ask('Скопировать запрос?', 'Текст встречи покинет компьютер, когда ты вставишь его в ChatGPT или Claude. Проверь, что на работе это разрешено.', 'Скопировать')) return;
   copy($('ask'), 'Ниже расшифровка рабочей встречи. Сделай на русском: 1) краткие итоги, 2) принятые решения, 3) задачи: кто, что, к какому сроку, 4) открытые вопросы. Затем дай полный естественный перевод реплик на русский. Не добавляй того, чего нет в тексте. Неясные места помечай [неразборчиво].\n\n' + toText({ ...current, summary: '', notes: '' }, 'orig'));
 };
-$('retranslate').onclick = () => { tr.prepare(showTranslationLoad); current.translate = true; $('more').open = false; for (const s of current.segments) if (s.lang !== 'ru' && !s.fixed) { s.tr = ''; s.failed = false; queueTranslation(current, s); } draw(); };
+$('retranslate').onclick = () => {
+  $('more').open = false; current.translate = true;
+  for (const s of current.segments) if (!s.fixed) s.by = '';
+  if (canRefine()) return refine(current, current.segments);
+  tr.prepare(showTranslationLoad); for (const s of current.segments) if (s.lang !== 'ru' && !s.fixed) { s.tr = ''; s.failed = false; queueTranslation(current, s); } draw();
+};
 $('again').onclick = async () => {
   const m = current; $('more').open = false; if (session) return notice('Сначала дождись конца текущей встречи.');
   const b = await store.audio(m.id); if (!b) return notice('У этой встречи нет звука.');
@@ -352,14 +400,17 @@ $('demo').onclick = () => {
     s('them', 0, 40, 52, 'en', 'Perfect. Then we decide on the budget next week.', 'Отлично. Тогда решение по бюджету примем на следующей неделе.')] };
   meetings = meetings.filter(x => !x.demo); meetings.push(m); show(m);
 };
+$('precise').checked = localStorage.fine !== 'off'; $('precise').onchange = () => { localStorage.fine = $('precise').checked ? 'on' : 'off'; };
 for (const id of ['language', 'terms']) { $(id).value = localStorage['set-' + id] ?? $(id).value; $(id).onchange = () => { localStorage['set-' + id] = $(id).value; }; }
 
 // ——— Старт
 try { meetings = await store.all(); } catch { notice('Хранилище браузера недоступно. Открой сайт в обычном окне, не в режиме инкогнито.'); }
-// Раньше сайт скачивал ещё две большие модели. Они больше не нужны, освобождаем 1,7 ГБ на диске.
-if (localStorage.model || localStorage.precise) caches.open('transformers-cache').then(async c => {
-  for (const q of await c.keys()) if (/whisper-large-v3-turbo|Hy-MT3/.test(q.url)) await c.delete(q);
-  delete localStorage.model; delete localStorage.precise;
+// Раньше сайт скачивал большую модель распознавания. Она больше не нужна, освобождаем место на диске.
+if (localStorage.model) caches.open('transformers-cache').then(async c => {
+  for (const q of await c.keys()) if (/whisper-large-v3-turbo/.test(q.url)) await c.delete(q);
+  delete localStorage.model;
 }).catch(() => {});
+// Точному переводу нужна видеокарта с shader-f16. На телефоне ему не хватит памяти.
+if (!phone) navigator.gpu?.requestAdapter().then(a => { strong = !!a?.features.has('shader-f16'); showWarm(); }).catch(() => {});
 if (!canCaptureCall()) document.querySelector('[value=room]').checked = true;
 show(null);

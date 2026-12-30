@@ -21,6 +21,7 @@
 
   <section id="setup">
     <h1>Новая встреча</h1>
+    <div id="warmBox" hidden><p><b>Точный перевод.</b> <span id="warmText">Сейчас перевод черновой. Точный надо скачать один раз, это 1,1 ГБ.</span></p><button id="warm" class="main">Скачать точный перевод</button><progress id="warmBar" max="1" value="0" hidden></progress></div>
     <div id="model" hidden><p id="modelText"></p><progress id="modelBar" max="1" value="0"></progress></div>
     <p id="trText" class="fine" hidden></p>
     <fieldset id="modes">
@@ -42,6 +43,7 @@
     </div>
     <label>Имена и рабочие термины <input id="terms" placeholder="Например: Anna Smith, Q3 forecast, SKU" maxlength="400"><small>Подсказка для распознавания. Помогает верно записать имена и сокращения.</small></label>
     <label class="check"><input type="checkbox" id="translate" checked> Сразу переводить на русский</label>
+    <label class="check" id="preciseRow" hidden><input type="checkbox" id="precise"> Точный перевод. Если ноутбук тормозит, выключи.</label>
     <div class="actions"><button id="go" class="main big">Начать запись</button><button id="demo" class="quiet">Посмотреть пример</button></div>
     <input type="file" id="file" accept="audio/*,video/*" hidden>
     <p class="fine">Звук и текст не покидают этот компьютер. Записывай встречу только с согласия участников.</p>
