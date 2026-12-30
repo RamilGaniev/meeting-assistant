@@ -55,6 +55,19 @@ export function toSentences(parts) {
   return out;
 }
 
+// Слова с временем превращаем в предложения. Слова раньше skip относятся к прошлой реплике.
+export function fromWords(list, start, seconds, skip = 0) {
+  const parts = []; let open = null;
+  for (const w of list) {
+    const text = w.text.replace(/\.{3}$/, '…'), at = t => start + Math.min(t, seconds);
+    if (!text.trim() || skip && w.end <= skip + 0.05) continue;
+    if (open) { open.text += (w.join ? '' : ' ') + text; open.end = at(w.end); } else open = { start: at(Math.max(w.start, skip)), end: at(w.end), text };
+    if (/[.!?…]["»”)]?$/u.test(text)) { parts.push(open); open = null; }
+  }
+  if (open) parts.push(open);
+  return toSentences(parts.filter(p => !isPhantom(p.text)));
+}
+
 export const speakerKey = s => s.source === 'me' ? 'me' : 's' + (s.speaker ?? 0);
 export const speakerName = (m, key) => m.names?.[key] || (key === 'me' ? 'Я' : 'Собеседник ' + (+key.slice(1) + 1));
 

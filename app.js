@@ -8,9 +8,9 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const COLORS = ['light-dark(#1d4fb8,#8fb2ff)', 'light-dark(#a3420a,#ffb27d)', 'light-dark(#7a2f8f,#dba0ee)', 'light-dark(#8a6400,#e6c262)', 'light-dark(#a8235a,#ff9cc0)', 'light-dark(#2d6b1f,#9bd58b)', 'light-dark(#00687a,#7fd3e4)', 'light-dark(#5b5b5b,#c4c4c4)'];
 const color = key => key === 'me' ? 'var(--brand)' : COLORS[+key.slice(1) % COLORS.length];
-const MODEL_BYTES = 572e6, PRECISE_BYTES = 1084e6;
+const MODEL_BYTES = 572e6, LITE_BYTES = 39.2e6, PRECISE_BYTES = 1084e6;
 
-let meetings = [], current = null, session = null, view = localStorage.view || 'both', turns = [], playerUrl = null, pip = null;
+let warming = '', meetings = [], current = null, session = null, view = localStorage.view || 'both', turns = [], playerUrl = null, pip = null;
 
 // ——— Связь с фоновыми процессами
 function connect(file, onMessage) {
@@ -30,7 +30,9 @@ function connect(file, onMessage) {
     ask(msg, transfer = []) { if (!worker) start(); return new Promise((ok, no) => { wait.set(++n, [ok, no]); worker.postMessage({ ...msg, id: n }, transfer); }); },
   };
 }
-const engine = connect('engine.js', onEngine), ears = connect('ears.js', d => engine.send(d, [d.audio.buffer])), voices = connect('voices.js', d => { if (d.type === 'turns') { turns = d.turns; applySpeakers(); } });
+const full = connect('engine.js', d => onEngine(d, full)), light = connect('lite.js', d => onEngine(d, light));
+let engine = light;
+const ears = connect('ears.js', d => engine.send(d, [d.audio.buffer])), voices = connect('voices.js', d => { if (d.type === 'turns') { turns = d.turns; applySpeakers(); } });
 
 function notice(text) { $('notice').hidden = !text; $('notice').textContent = text || ''; if (text) $('notice').scrollIntoView({ block: 'nearest' }); }
 function work(text) { $('work').hidden = !text; $('work').textContent = text || ''; }
@@ -53,21 +55,37 @@ async function flushSave() {
 addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
-// ——— Модель
-let loaded = null, bytes = 0;
+// ——— Модель. Быстрая (TinyASR) готова за секунды и работает везде. Точная (Whisper) включается, если её скачали.
+let loaded = null, broken = false, told = false;
+const BROKEN = 'Точная модель не запустилась, текст сделала быстрая. Чтобы попробовать ещё раз, обнови страницу.';
+const phone = /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+// Точным моделям нужна видеокарта с shader-f16. На телефоне им не хватит памяти.
+const strong = (async () => !phone && !new URLSearchParams(location.search).has('lite') && !!(await navigator.gpu?.requestAdapter())?.features.has('shader-f16'))().catch(() => false);
+let isStrong = false;
+const helpers = () => [ears.ask({ type: 'load' }), voices.ask({ type: 'load' }).catch(() => {})];
 const loadModel = () => loaded ??= (async () => {
-  if (!navigator.gpu || !await navigator.gpu.requestAdapter()) throw Error('Этому браузеру не хватает WebGPU. Открой сайт в Chrome или Edge на компьютере.');
-  if (!(await navigator.gpu.requestAdapter()).features.has('shader-f16')) throw Error('Видеокарта этого компьютера не подходит для распознавания. Нужен MacBook с чипом Apple или более новый ноутбук.');
-  $('model').hidden = false; $('modelText').textContent = 'Готовлю модель распознавания…';
-  await Promise.all([engine.ask({ type: 'load' }), ears.ask({ type: 'load' }), voices.ask({ type: 'load' }).catch(() => {})]);
-  localStorage.model = '1'; $('model').hidden = true;
-})().catch(e => { loaded = null; $('model').hidden = true; throw e; });
+  engine = localStorage.model && !broken && await strong ? full : light;
+  $('model').hidden = false; $('modelText').textContent = 'Готовлю распознавание…';
+  try { await Promise.all([engine.ask({ type: 'load' }), ...helpers()]); }
+  catch (e) {
+    if (engine === light) throw e;
+    broken = true; full.stop(); engine = light; await Promise.all([light.ask({ type: 'load' }), ...helpers()]);
+    notice(BROKEN);
+  }
+  if (engine === light) localStorage.lite = '1';
+  if (!warming) $('model').hidden = true;
+})().catch(e => { loaded = null; if (!warming) $('model').hidden = true; throw e; });
+// Точную модель докачали: со следующей встречи работает она.
+function upgrade() { if (engine === light && loaded && localStorage.model && !broken && isStrong && !session) { light.stop(); loaded = null; } }
 
-function onEngine(d) {
+const megabytes = (n, all) => `${Math.round(Math.min(n, all) / 1e6)} из ${Math.round(all / 1e6)} МБ`;
+function onEngine(d, from) {
   if (d.type === 'progress') {
-    bytes = Math.max(bytes, d.loaded); $('modelBar').value = Math.min(1, bytes / MODEL_BYTES);
-    const text = bytes < MODEL_BYTES * .99 && !localStorage.model ? `Скачиваю модель распознавания: ${Math.round(bytes / 1e6)} из ${Math.round(MODEL_BYTES / 1e6)} МБ. Это нужно один раз. Не закрывай страницу.` : 'Запускаю распознавание…';
-    $('modelText').textContent = text; if (session?.live) $('lag').textContent = text; else if (!$('work').hidden) work(text);
+    const all = from === full ? MODEL_BYTES : LITE_BYTES, known = localStorage[from === full ? 'model' : 'lite'];
+    const text = d.loaded < all * .99 && !known ? `Скачиваю ${from === full ? 'точную модель распознавания' : 'распознавание'}: ${megabytes(d.loaded, all)}. Это нужно один раз. Не закрывай страницу.` : 'Запускаю распознавание…';
+    if (from === full || !warming) { $('modelBar').value = Math.min(1, d.loaded / all); $('modelText').textContent = text; }
+    if (from === engine && session?.live) $('lag').textContent = text; else if (from === engine && !$('work').hidden) work(text);
+    return;
   }
   if (!session) return;
   const m = session.meeting;
@@ -89,31 +107,37 @@ function onEngine(d) {
 
 // ——— Точный перевод после встречи. Модель большая, поэтому на это время распознавание выгружаем из памяти.
 let improving = null;
-let warming = false;
 const mt = connect('mt.js', d => {
   if (d.type !== 'progress') return;
   const text = d.loaded < PRECISE_BYTES * .99 && !localStorage.precise ? `Скачиваю модель точного перевода: ${Math.round(d.loaded / 1e6)} из ${Math.round(PRECISE_BYTES / 1e6)} МБ. Это нужно один раз. Не закрывай страницу.` : 'Запускаю точный перевод…';
-  if (warming) { $('model').hidden = false; $('modelText').textContent = text; $('modelBar').value = Math.min(1, d.loaded / PRECISE_BYTES); } else if (improving && improving === current) work(text);
+  if (warming === 'mt') { $('model').hidden = false; $('modelText').textContent = text; $('modelBar').value = Math.min(1, d.loaded / PRECISE_BYTES); } else if (improving && improving === current) work(text);
 });
-// Скачиваем всё до первой встречи. Модели не держим в памяти вместе: на ноутбуке с 8 ГБ им тесно.
-function stopWarm() { if (warming) { warming = false; mt.stop(); $('model').hidden = true; } }
+// Точные модели скачиваем по кнопке и не держим в памяти вместе: на ноутбуке с 8 ГБ им тесно.
+function stopWarm() { if (warming === 'mt') { mt.stop(); endWarm(); } }
+function endWarm() { warming = ''; $('model').hidden = true; $('warm').disabled = false; showWarm(); }
+function showWarm() {
+  const ready = localStorage.model && localStorage.precise;
+  $('warmBox').hidden = isStrong && ready; $('warm').hidden = !isStrong;
+  $('warmText').textContent = isStrong ? 'Сейчас работает быстрая модель. С точными текст и перевод лучше. Скачать нужно 1,7 ГБ, один раз. Страницу не закрывай.' : 'На этом устройстве работает быстрая модель. Точные здесь не запустятся, им нужен MacBook с чипом Apple или ноутбук с новой видеокартой.';
+}
 async function warm() {
-  const button = $('warm'); notice(''); prepareTranslation(); button.disabled = true;
+  if (session || improving) return notice('Сначала дождись, пока закончится работа с текущей встречей.');
+  notice(''); prepareTranslation(); $('warm').disabled = true;
   try {
-    await loadModel();
-    if ($('translate').checked && !localStorage.precise && !session && !improving) { warming = true; engine.stop(); loaded = null; await mt.ask({ type: 'load' }); localStorage.precise = '1'; }
-    button.textContent = 'Всё готово';
-  } catch (e) { button.disabled = false; if (e.message !== 'Остановлено.') notice('Не получилось подготовить: ' + e.message); }
-  finally { stopWarm(); }
+    if (!localStorage.model) { warming = 'whisper'; $('model').hidden = false; $('modelText').textContent = 'Скачиваю точную модель распознавания…'; await full.ask({ type: 'load' }); localStorage.model = '1'; full.stop(); upgrade(); }
+    if (!localStorage.precise && !session) { warming = 'mt'; engine.stop(); loaded = null; await mt.ask({ type: 'load' }); localStorage.precise = '1'; mt.stop(); }
+  } catch (e) { if (e.message !== 'Остановлено.') notice('Не получилось скачать: ' + e.message + ' Быстрая модель работает и без этого.'); }
+  finally { if (warming) endWarm(); }
 }
 function stopPrecise() { stopWarm(); if (improving) { improving = null; mt.stop(); work(''); if (current) draw(); } }
 async function precise(m, auto) {
   if (session) return notice('Сначала дождись конца текущей встречи.');
+  if (warming) return auto || notice('Сначала дождись, пока скачаются точные модели.');
   if (editing && current === m) return notice('Сначала сохрани правку, затем запусти точный перевод.');
   if (improving) { const same = improving === m; stopPrecise(); if (same) return; }
   improving = m; if (!auto) notice(''); if (current === m) { draw(); work('Готовлю точный перевод…'); }
   for (let i = pending.length; i--;) if (pending[i][0] === m) pending.splice(i, 1);
-  stopWarm(); engine.stop(); loaded = null;
+  engine.stop(); loaded = null;
   try {
     await mt.ask({ type: 'load' }); localStorage.precise = '1';
     m.segments = joinPieces(m.segments); m.translate = true;
@@ -193,7 +217,7 @@ function draw() {
   $('people').replaceChildren(...keys.map(k => { const b = el('button', 'who', speakerName(m, k)); b.style.setProperty('--c', color(k)); b.title = 'Изменить имя'; b.onclick = () => rename(k); return b; }));
   $('transcript').className = 'v-' + view;
   $('views').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
-  $('precise').textContent = improving === m ? 'Остановить перевод' : 'Точный перевод'; $('precise').hidden = m.demo || session?.meeting === m || !m.segments.some(s => s.lang !== 'ru');
+  $('precise').textContent = improving === m ? 'Остановить перевод' : 'Точный перевод'; $('precise').hidden = !isStrong || m.demo || session?.meeting === m || !m.segments.some(s => s.lang !== 'ru');
   const near = innerHeight + scrollY > document.body.scrollHeight - 160, ps = toParagraphs(m.segments);
   ps.forEach((p, i) => {
     const sig = JSON.stringify([p.key, speakerName(m, p.key), p.items.map(s => [s.id, s.text, s.tr, s.failed])]);
@@ -272,7 +296,7 @@ const blank = title => ({ id: crypto.randomUUID(), title: title || 'Встреч
 
 async function begin(meeting, extra) {
   session = { meeting, lag: 0, ...extra }; turns = [];
-  await engine.ask({ type: 'start', language: $('language').value, terms: $('terms').value }); ears.send({ type: 'start' }); voices.send({ type: 'start' });
+  await engine.ask({ type: 'start', language: $('language').value, terms: $('terms').value }); ears.send({ type: 'start', every: engine === light ? 31 : 62 }); voices.send({ type: 'start' });
 }
 const prepareTranslation = () => $('translate').checked && $('language').value !== 'ru' && tr.prepare(showTranslationLoad);
 function showTranslationLoad(p) { $('trText').hidden = p >= 1; $('trText').textContent = $('lag').textContent = p < 1 ? `Загружаю перевод: ${Math.round(p * 100)}%` : ''; }
@@ -300,7 +324,7 @@ async function record() {
     $('themLabel').textContent = call ? 'Звонок' : 'Микрофон'; $('meMeter').hidden = !call || !rec.hasMic; $('pip').hidden = !('documentPictureInPicture' in window); $('live').classList.remove('paused'); $('pause').textContent = 'Пауза';
     show(meeting); if (call && !rec.hasMic) notice('Микрофон недоступен. Записываю только собеседников.');
     lock();
-    await loadModel(); await engine.ask({ type: 'start', language: $('language').value, terms: $('terms').value }); ears.send({ type: 'start' }); voices.send({ type: 'start' }); $('lag').textContent = '';
+    await loadModel(); await engine.ask({ type: 'start', language: $('language').value, terms: $('terms').value }); ears.send({ type: 'start', every: engine === light ? 31 : 62 }); voices.send({ type: 'start' }); $('lag').textContent = '';
     ready = true; for (const [s, a] of early.splice(0)) hear(s, a);
   } catch (e) {
     if (session?.live) notice('Звук пишется, но текста не будет: ' + e.message + ' После встречи его можно расшифровать.'); else notice(PROBLEMS[e.code] || e.message);
@@ -321,17 +345,17 @@ async function finish(message) {
 async function complete(meeting) {
   try { if (loaded) { await loaded; await ears.ask({ type: 'stop' }); await engine.ask({ type: 'below', limit: 0 }); await voices.ask({ type: 'stop' }).catch(() => {}); } }
   catch (e) { notice('Не всё удалось расшифровать: ' + e.message); }
-  session = null; touch(meeting); await flushSave();
-  if (current === meeting) { const text = $('notice').textContent; show(meeting); notice(text); } else renderList();
+  session = null; upgrade(); touch(meeting); await flushSave();
+  if (current === meeting) { const text = $('notice').textContent || (broken && !told ? BROKEN : ''); told ||= broken; show(meeting); notice(text); } else renderList();
   // Кто один раз скачал точный перевод, дальше получает его сам.
-  if (localStorage.precise && meeting.translate && meeting.segments.some(s => s.lang !== 'ru')) precise(meeting, true);
+  if (isStrong && localStorage.precise && meeting.translate && meeting.segments.some(s => s.lang !== 'ru')) precise(meeting, true);
 }
 
 async function transcribeFile(blob, meeting, split) {
   const abort = new AbortController(); notice(''); stopPrecise();
   const old = meeting.segments;
   try {
-    if (!loaded) work('Готовлю модель распознавания…');
+    if (!loaded) work('Готовлю распознавание…');
     await loadModel();
     meeting.segments = []; await begin(meeting, { call: split, finishing: true }); show(meeting); work('Читаю запись…');
     const { readAudio } = await import('./files.js');
@@ -357,7 +381,6 @@ $('file').onchange = async () => {
   const m = blank($('title').value.trim() || f.name.replace(/\.[^.]+$/, '')); m.created = f.lastModified || m.created;
   m.translate = $('translate').checked; m.terms = $('terms').value; meetings.push(m); await store.save(m); await store.addAudio(m.id, 0, f); show(m); await transcribeFile(f, m, false);
 };
-$('warmBox').hidden = !!(localStorage.model && localStorage.precise);
 $('warm').onclick = warm;
 $('precise').onclick = () => precise(current);
 $('stop').onclick = () => finish();
@@ -405,5 +428,6 @@ for (const id of ['language', 'terms']) { $(id).value = localStorage['set-' + id
 
 // ——— Старт
 try { meetings = await store.all(); } catch { notice('Хранилище браузера недоступно. Открой сайт в обычном окне, не в режиме инкогнито.'); }
+strong.then(yes => { isStrong = yes; showWarm(); if (current) draw(); });
 if (!canCaptureCall()) document.querySelector('[value=room]').checked = true;
 show(null);
