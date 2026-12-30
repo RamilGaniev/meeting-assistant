@@ -1,5 +1,4 @@
 // Лёгкое распознавание: TinyASR от Telegram. Работает на процессоре, видеокарта не нужна.
-// Понимает те же сообщения, что и engine.js, поэтому остальной сайт не видит разницы.
 import { fromWords } from './text.js';
 
 const RATE = 16000, FILES = 'https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/';

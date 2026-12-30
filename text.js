@@ -3,20 +3,9 @@ export const LANGS = { en: 'Английский', ru: 'Русский' };
 
 const words = s => String(s || '').toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{N}']+/gu) || [];
 
-// Фразы, которые Whisper придумывает на тишине. Удаляем, только если в отрезке нет ничего другого.
+// Фразы, которые модель может придумать на тишине. Удаляем, только если в отрезке нет ничего другого.
 const PHANTOM = /^(?:thanks? (?:you )?(?:so much )?for watching|please subscribe.*|subtitles? by .*|субтитры .*|продолжение следует|спасибо за просмотр|редактор субтитров .*|\[?(?:music|музыка|applause)\]?)$/iu;
 export const isPhantom = s => { const t = String(s || '').replace(/[.!?…♪\s]+$/u, '').trim(); return !words(t).length || PHANTOM.test(t); };
-
-// Модель зациклилась: одна и та же фраза подряд шесть и более раз.
-export function hasLoop(s) {
-  const w = words(s);
-  for (let n = 1; n <= 8; n++) for (let i = 0; i + n * 6 <= w.length; i++) {
-    let k = 1;
-    while (k < 6 && w.slice(i, i + n).every((x, j) => x === w[i + k * n + j])) k++;
-    if (k === 6) return true;
-  }
-  return false;
-}
 
 // Переводчик изредка выдаёт брань, которой в речи не было. Такое слово закрываем пометкой.
 const RUDE = /(?<!\p{L})(?:педик(?!юр|ул|еб)|пид[оа]р|(?:на|по|о|до)?ху[йеёяи](?!т)|(?:с|о|рас|на)?пизд|(?:за|на|вы|у|по|от|до|про|объ|разъ|съ|въ)?[её]б(?:ат|ал|ан|аш|уч|ут(?!\p{L})|ись|ну|ло|ля)|бля(?:д|т|(?!\p{L}))|сук[аиу](?!\p{L})|шлюх|шалав|говн|дерьм|жоп|какашк|ниггер)\p{L}*/giu;
@@ -84,19 +73,6 @@ export function toParagraphs(segments) {
     else out.push({ key, start: s.start, end: s.end, items: [s] });
   }
   return out;
-}
-
-// Для точного перевода соединяем обрывки одного человека в цельный кусок. Правки, сделанные руками, не трогаем.
-export function joinPieces(segments, limit = 600) {
-  return toParagraphs(segments).flatMap(p => {
-    const out = [];
-    for (const s of p.items) {
-      const last = out.at(-1), whole = last && /[.!?…]["»”)]?$/u.test(last.text);
-      if (last && !last.fixed && !s.fixed && last.lang === s.lang && last.text.length + s.text.length < (whole ? limit : limit * 2)) out[out.length - 1] = { ...last, text: last.text + ' ' + s.text, end: Math.max(last.end, s.end), tr: [last.tr, s.tr].filter(Boolean).join(' ') };
-      else out.push(s);
-    }
-    return out;
-  });
 }
 
 export function clock(t) {

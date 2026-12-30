@@ -4,7 +4,8 @@ import { AutoModel, Tensor } from 'https://cdn.jsdelivr.net/npm/@huggingface/tra
 const RATE = 16000, FRAME = 512, STEP = FRAME / RATE, BEFORE = 15, LONGEST = 780, CALMEST_FROM = 530;
 // Чем дольше человек говорит, тем короче пауза, на которой отдаём текст: перевод не должен ждать конца монолога.
 const pauseFor = frames => frames < 190 ? 20 : frames < 380 ? 12 : 7;
-let every = 62, vad, sources = {}, chain = Promise.resolve();
+const EVERY = 31; // черновик примерно раз в секунду
+let vad, sources = {}, chain = Promise.resolve();
 
 const load = () => vad ??= AutoModel.from_pretrained('onnx-community/silero-vad', { config: { model_type: 'custom' }, device: 'wasm', dtype: 'fp32' });
 const source = name => sources[name] ??= { name, time: 0, rest: new Float32Array(0), context: new Float32Array(64), state: new Tensor('float32', new Float32Array(256), [2, 1, 128]), level: 0, speech: false, quiet: 0, frames: [], probs: [], start: 0, drafted: 0 };
@@ -56,7 +57,7 @@ async function listen(s, samples, live) {
       let cut = CALMEST_FROM;
       for (let k = CALMEST_FROM; k < LONGEST - 5; k++) if (s.probs[k] < s.probs[cut]) cut = k;
       finish(s, cut);
-    } else if (live && s.frames.length - s.drafted >= every) { s.drafted = s.frames.length; send('draft', s, s.frames); }
+    } else if (live && s.frames.length - s.drafted >= EVERY) { s.drafted = s.frames.length; send('draft', s, s.frames); }
   }
   s.rest = all.slice(i);
 }
@@ -65,7 +66,7 @@ onmessage = ({ data: d }) => {
   chain = chain.then(async () => {
     try {
       if (d.type === 'load') await load();
-      if (d.type === 'start') { sources = {}; every = d.every || 62; }
+      if (d.type === 'start') { sources = {}; }
       if (d.type === 'audio') await listen(source(d.source), d.samples, !d.id);
       if (d.type === 'stop') for (const s of Object.values(sources)) if (s.speech) { finish(s); s.speech = false; }
       if (d.id) postMessage({ type: 'done', id: d.id });
