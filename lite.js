@@ -58,18 +58,17 @@ function detect({ audio, source }) {
 }
 
 // Перед репликой даём модели услышать конец предыдущей: с контекстом она ошибается реже. Слова оттуда отбрасываем.
-// Коротким ответам добавляем тишину по краям: без неё модель их чаще теряет.
-const CONTEXT = 4 * RATE, SILENCE = RATE / 2;
+const CONTEXT = 4 * RATE;
 function withContext({ audio, source, start }, lang) {
-  const b = before[source], gap = b?.lang === lang ? Math.round((start - b.end) * RATE) : -1, near = gap >= 0 && gap <= 3 * RATE, pad = audio.length < 2 * RATE ? SILENCE : 0;
-  const skip = near ? b.audio.length + gap : pad, heard = new Float32Array(skip + audio.length + pad);
-  if (near) heard.set(b.audio);
-  heard.set(audio, skip);
-  return { heard, skip: skip / RATE };
+  const b = before[source], gap = b?.lang === lang ? Math.round((start - b.end) * RATE) : -1;
+  if (gap < 0 || gap > 3 * RATE) return { heard: audio, skip: 0, tail: '' };
+  const skip = b.audio.length + gap, heard = new Float32Array(skip + audio.length);
+  heard.set(b.audio); heard.set(audio, skip);
+  return { heard, skip: skip / RATE, tail: b.text };
 }
 
 function recognize(job) {
-  const lang = detect(job), { heard, skip } = withContext(job, lang), raw = bytesOf(heard), p = put(raw), words = [];
+  const lang = detect(job), { heard, skip, tail } = withContext(job, lang), raw = bytesOf(heard), p = put(raw), words = [];
   try {
     const f = withText(lang, l => x.tinyasr_file_new(model, l, 0, errorAt, 512)); if (!f) throw Error(read(errorAt));
     try {
@@ -77,7 +76,7 @@ function recognize(job) {
       const drain = () => { for (let r; (r = x.tinyasr_file_next(f));) words.push(...JSON.parse(read(r))); };
       x.tinyasr_file_push(f, p, heard.length); drain(); x.tinyasr_file_finish(f); drain();
     } finally { x.tinyasr_file_free(f); }
-    return { lang, parts: fromWords(words, job.start - skip, skip + job.audio.length / RATE, skip) };
+    return { lang, parts: fromWords(words, job.start - skip, skip + job.audio.length / RATE, skip, tail) };
   } finally { free(p, raw.length); }
 }
 
@@ -100,7 +99,7 @@ async function pump() {
     }
     const job = queue[0];
     post('backlog', { seconds: backlog() });
-    try { const { lang, parts } = recognize(job); post('segments', { source: job.source, lang, segments: parts }); before[job.source] = { lang, audio: job.audio.slice(-CONTEXT), end: job.start + job.audio.length / RATE }; }
+    try { const { lang, parts } = recognize(job); post('segments', { source: job.source, lang, segments: parts }); before[job.source] = { lang, text: parts.at(-1)?.text || '', audio: job.audio.slice(-CONTEXT), end: job.start + job.audio.length / RATE }; }
     catch (e) { post('problem', { message: String(e?.message || e), at: job.start }); }
     queue.shift();
     waiting = waiting.filter(w => backlog() > w.limit || (w.ok(), false));

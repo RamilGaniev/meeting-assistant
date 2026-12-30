@@ -55,13 +55,17 @@ export function toSentences(parts) {
   return out;
 }
 
-// Слова с временем превращаем в предложения. Слова раньше skip относятся к прошлой реплике.
-export function fromWords(list, start, seconds, skip = 0) {
-  const parts = []; let open = null;
+// Слова с временем превращаем в предложения. Раньше skip звучала прошлая реплика, её текст — tail.
+// Время слов у модели грубое, поэтому слово у самой границы отбрасываем, только если им закончилась прошлая реплика.
+const sameWord = (a, b) => a === b || Math.min(a.length, b.length) > 3 && a.slice(0, 4) === b.slice(0, 4);
+export function fromWords(list, start, seconds, skip = 0, tail = '') {
+  const parts = [], ending = words(tail).slice(-2), at = t => start + Math.min(t, seconds); let open = null, border = !!skip;
   for (const w of list) {
-    const text = w.text.replace(/\.{3}$/, '…'), at = t => start + Math.min(t, seconds);
-    if (!text.trim() || skip && w.end <= skip + 0.05) continue;
-    if (open) { open.text += (w.join ? '' : ' ') + text; open.end = at(w.end); } else open = { start: at(Math.max(w.start, skip)), end: at(w.end), text };
+    const text = w.text.replace(/\.{3}$/, '…');
+    if (!text.trim() || skip && w.end <= skip - 0.35) continue;
+    if (border && w.start < skip + 0.1 && words(text).some(x => ending.some(y => sameWord(x, y)))) continue;
+    border = false;
+    if (open) { open.text += (w.join ? '' : ' ') + text; open.end = at(w.end); } else open = { start: at(Math.max(w.start, skip)), end: at(Math.max(w.end, skip)), text };
     if (/[.!?…]["»”)]?$/u.test(text)) { parts.push(open); open = null; }
   }
   if (open) parts.push(open);
