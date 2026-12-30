@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const COLORS = ['light-dark(#1d4fb8,#8fb2ff)', 'light-dark(#a3420a,#ffb27d)', 'light-dark(#7a2f8f,#dba0ee)', 'light-dark(#8a6400,#e6c262)', 'light-dark(#a8235a,#ff9cc0)', 'light-dark(#2d6b1f,#9bd58b)', 'light-dark(#00687a,#7fd3e4)', 'light-dark(#5b5b5b,#c4c4c4)'];
 const color = key => key === 'me' ? 'var(--brand)' : COLORS[+key.slice(1) % COLORS.length];
-const MODEL_BYTES = 39.2e6, PRECISE_BYTES = 1084e6;
+const MODEL_BYTES = 39.2e6, PRECISE_BYTES = 1075e6;
 
 let meetings = [], current = null, session = null, view = localStorage.view || 'both', turns = [], playerUrl = null, pip = null;
 
@@ -140,8 +140,8 @@ async function runRefine() {
       if (text && s.text === source && !s.fixed) { s.tr = soften(source, text); s.by = 'mt'; s.failed = false; }
       touch(m); if (m === current) render();
     }
-  } catch {
-    broken = true; fine.length = 0; mt.stop(); mtReady = null; if (current) resumeTranslation(current);
+  } catch (e) {
+    console.warn('Точный перевод:', e.message); broken = true; fine.length = 0; mt.stop(); mtReady = null; if (current) resumeTranslation(current);
     notice('Точный перевод не запустился, остаётся черновой. Чтобы попробовать ещё раз, обнови страницу.');
   } finally { fine.length = 0; if (!session) work(''); }
 }
@@ -149,7 +149,7 @@ function showWarm() { const have = !!localStorage.precise; $('warmBox').hidden =
 $('warm').onclick = async () => {
   $('warm').disabled = true; $('warmBar').hidden = false; $('warmText').textContent = 'Скачиваю…';
   try { await loadMt(); if (session) refine(session.meeting, session.meeting.segments); restMt(); }
-  catch (e) { $('warmText').textContent = 'Не получилось скачать. Проверь интернет и нажми ещё раз. Черновой перевод работает и без этого.'; }
+  catch (e) { console.warn('Точный перевод:', e.message); $('warmText').textContent = 'Загрузка остановилась. Проверь интернет и нажми ещё раз: она продолжится с того же места. Черновой перевод работает и без этого.'; }
   $('warm').disabled = false; $('warmBar').hidden = true; showWarm();
 };
 
